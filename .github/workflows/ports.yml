@@ -25,25 +25,15 @@ jobs:
           set -eu
           sudo dpkg --add-architecture arm64
           sudo apt-get update
-          mkdir -p debs sys tc
-          cd debs
-          apt-get download \
-            libdrm2:arm64 libdrm-dev:arm64 \
-            libfreetype6:arm64 libfreetype-dev:arm64 \
-            libpng16-16:arm64 libpng-dev:arm64 \
-            zlib1g:arm64 zlib1g-dev:arm64 \
-            libbrotli1:arm64 libbrotli-dev:arm64
-          for deb in *.deb; do dpkg-deb -x "$deb" ../sys; done
-          cd ..
+          sudo apt-get install -y \
+            libdrm-dev:arm64 libfreetype-dev:arm64 libpng-dev:arm64 zlib1g-dev:arm64 libbrotli-dev:arm64
+          mkdir -p tc
           curl -fL -o tc.tar.xz https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--glibc--stable-2025.08-1.tar.xz
           tar -xf tc.tar.xz -C tc --strip-components=1
-          CXX=$(echo "$PWD"/tc/bin/aarch64-buildroot-linux-gnu-g++)
-          FT=$(find sys -type d -name freetype2 | head -1)
-          DRM=$(find sys -name xf86drm.h | head -1)
-          LIB=$(find sys -name 'libdrm.so' -o -name 'libdrm.so.*' | head -1)
-          LIB=$(dirname "$LIB")
+          CXX="$PWD/tc/bin/aarch64-buildroot-linux-gnu-g++"
+          LIB=/usr/lib/aarch64-linux-gnu
           "$CXX" -std=c++17 -O2 -Wall -DWITH_DEVICE -DHAVE_PNG -Isrc \
-            -I"$(dirname "$DRM")" -I"$FT" -I"$(dirname "$FT")" \
+            -I/usr/include/libdrm -I/usr/include/freetype2 \
             -o bananaosONS src/vnds.cpp src/main.cpp src/display_linux.cpp \
             -L"$LIB" -Wl,-rpath-link,"$LIB" \
             -ldrm -lfreetype -lpng -lz -lbrotlidec -lbrotlicommon -lm \

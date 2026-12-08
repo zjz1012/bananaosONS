@@ -33,10 +33,11 @@ jobs:
           CXX="$PWD/tc/bin/aarch64-buildroot-linux-gnu-g++"
           rm -rf stage-inc stage-lib
           mkdir -p stage-inc/libdrm stage-inc/freetype2 stage-lib
-          cp -a /usr/include/libdrm/. stage-inc/libdrm/
-          cp -a /usr/include/freetype2/. stage-inc/freetype2/
-          cp -a /usr/include/png.h /usr/include/pngconf.h stage-inc/ || true
-          find /usr/include -name 'pnglibconf.h' -exec cp {} stage-inc/ \;
+          DRM_H=$(find /usr/include -name xf86drm.h | head -1)
+          cp -a "$(dirname "$DRM_H")/." stage-inc/libdrm/
+          FT_H=$(find /usr/include -name ft2build.h | head -1)
+          cp -a "$(dirname "$FT_H")/." stage-inc/freetype2/
+          find /usr/include -name 'png.h' -o -name 'pngconf.h' -o -name 'pnglibconf.h' | while read -r h; do cp "$h" stage-inc/; done
           cp -a /usr/lib/aarch64-linux-gnu/libdrm.so* /usr/lib/aarch64-linux-gnu/libfreetype.so* \
             /usr/lib/aarch64-linux-gnu/libpng*.so* /usr/lib/aarch64-linux-gnu/libz.so* \
             /usr/lib/aarch64-linux-gnu/libbrotli*.so* stage-lib/

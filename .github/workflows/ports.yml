@@ -32,19 +32,25 @@ jobs:
           tar -xf tc.tar.xz -C tc --strip-components=1
           CXX="$PWD/tc/bin/aarch64-buildroot-linux-gnu-g++"
           rm -rf stage-inc stage-lib
-          mkdir -p stage-inc/libdrm stage-inc/freetype2 stage-lib
-          DRM_H=$(find /usr/include -name xf86drm.h | head -1)
-          cp -a "$(dirname "$DRM_H")/." stage-inc/libdrm/
-          FT_H=$(find /usr/include -name ft2build.h | head -1)
-          cp -a "$(dirname "$FT_H")/." stage-inc/freetype2/
-          find /usr/include -name 'png.h' -o -name 'pngconf.h' -o -name 'pnglibconf.h' | while read -r h; do cp "$h" stage-inc/; done
+          mkdir -p stage-inc/libdrm stage-inc/drm stage-inc/freetype2 stage-lib
+          while IFS= read -r -d '' h; do
+            cp "$h" stage-inc/libdrm/
+            case "$(basename "$h")" in
+              drm.h|drm_mode.h|drm_fourcc.h|drm_sarea.h) cp "$h" stage-inc/drm/ ;;
+            esac
+          done < <(find /usr/include \( -name xf86drm.h -o -name xf86drmMode.h -o -name drm.h -o -name drm_mode.h -o -name drm_fourcc.h -o -name drm_sarea.h \) -print0)
+          test -f stage-inc/libdrm/xf86drm.h
+          test -f stage-inc/libdrm/drm.h
+          FT=$(find /usr/include -path '*/freetype2/ft2build.h' | head -1)
+          cp -a "$(dirname "$FT")/." stage-inc/freetype2/
+          while IFS= read -r -d '' h; do cp "$h" stage-inc/; done < <(find /usr/include \( -name png.h -o -name pngconf.h -o -name pnglibconf.h \) -print0)
           cp -a /usr/lib/aarch64-linux-gnu/libdrm.so* /usr/lib/aarch64-linux-gnu/libfreetype.so* \
             /usr/lib/aarch64-linux-gnu/libpng*.so* /usr/lib/aarch64-linux-gnu/libz.so* \
             /usr/lib/aarch64-linux-gnu/libbrotli*.so* stage-lib/
           "$CXX" -std=c++17 -O2 -Wall -DWITH_DEVICE -DHAVE_PNG -Isrc \
             -I"$PWD/stage-inc/libdrm" -I"$PWD/stage-inc/freetype2" -I"$PWD/stage-inc" \
             -o bananaosONS src/vnds.cpp src/main.cpp src/display_linux.cpp \
-            -L"$PWD/stage-lib" -Wl,-rpath-link,"$PWD/stage-lib" \
+            -L"$PWD/stage-lib" -Wl,-rpath-link,"$PWD/stage-lib" -Wl,--as-needed \
             -ldrm -lfreetype -lpng -lz -lbrotlidec -lbrotlicommon -lm \
             -static-libstdc++ -static-libgcc
           file bananaosONS

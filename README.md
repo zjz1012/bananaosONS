@@ -1,4 +1,4 @@
-# VNDS 双屏阅读器（测试）
+# bananaosONS
 
 给 BananaOS 用的独立应用，不是系统的一部分，也不放在 BananaLinux 仓库里。上屏只画背景和立绘，下屏画名字、台词和选项。脚本格式是 VNDS，不是 ONScripter 的 `nscript.dat`。
 
@@ -49,11 +49,11 @@ make device
 
 ## 放进 Ports
 
-在设备上 `make device` 之后，把本目录和 `port/Ons.sh` 按下面这样拷到数据分区：
+在设备上 `make device` 之后，把本目录和 `port/bananaosONS.sh` 按下面这样拷到数据分区：
 
 ```
-/data/roms/ports/Ons.sh
-/data/roms/ports/vnds-ds/    本目录，含编好的 vnds-ds
+/data/roms/ports/bananaosONS.sh
+/data/roms/ports/bananaosONS/    本目录，含编好的 bananaosONS
 ```
 
 这是测试包，没有打进固件，也没有商店条目。

@@ -69,7 +69,7 @@ int main(int argc, char** argv)
 	std::string root = argc > 1 ? argv[1] : "/data/roms/ons";
 	vnds::Novel novel(root);
 	if (!novel.start()) {
-		std::fprintf(stderr, "vnds-ds: no script/main.scr in %s\n", root.c_str());
+		std::fprintf(stderr, "bananaosONS: no script/main.scr in %s\n", root.c_str());
 		return 1;
 	}
 #ifdef WITH_DEVICE

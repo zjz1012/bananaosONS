@@ -536,11 +536,11 @@ int runDevice(Novel& novel)
 {
 	drmFd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
 	if (drmFd < 0) {
-		std::perror("vnds-ds: /dev/dri/card0");
+		std::perror("bananaosONS: /dev/dri/card0");
 		return 1;
 	}
 	if (!openPanel(2, top) || !openPanel(1, bottom)) {
-		std::fprintf(stderr, "vnds-ds: the two DSI panels were not both available\n");
+		std::fprintf(stderr, "bananaosONS: the two DSI panels were not both available\n");
 		return 1;
 	}
 	openFont();

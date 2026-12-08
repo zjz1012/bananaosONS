@@ -1,0 +1,15 @@
+bgload room.ppm 0
+setimg face.ppm 200 40
+music ~
+text @[ 向导 ]
+text 上屏是画面，下屏是对话。
+text 点下屏或按 A 继续。
+choice 走到窗边|留在这里
+if selected == 1
+text 你走到窗边。这是一条分支。
+fi
+if selected == 2
+text 你留在原地。这是另一条分支。
+fi
+text 第一版就到这里。START 存档，SELECT 读档。
+endscript

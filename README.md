@@ -47,13 +47,24 @@ make device
 
 中文使用系统里的融合像素字体：`/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf`。换字体时设置 `VNDS_FONT`。
 
-## 放进 Ports
+## 给玩家测试
 
-在设备上 `make device` 之后，把本目录和 `port/bananaosONS.sh` 按下面这样拷到数据分区：
+这是 Ports 应用，不进系统。下载 Releases 里的 `bananaosONS-ports.zip`，解压到数据分区的 `roms/ports/`，使这两个路径同时存在：
 
 ```
 /data/roms/ports/bananaosONS.sh
-/data/roms/ports/bananaosONS/    本目录，含编好的 bananaosONS
+/data/roms/ports/bananaosONS/bananaosONS
 ```
 
-这是测试包，没有打进固件，也没有商店条目。
+在主界面打开 Ports，选 bananaosONS。下屏会列出小说，自带的「试玩」也在里面。自己的小说按下面的目录放进 `/data/roms/ons/作品名/`，不用重新安装。
+
+操作尽量一次走完：
+
+- 列表：上下选择，A 或点击开始，B 或 MENU 回到主界面
+- 阅读：A 或点击下屏继续，上下移动选项，A 确认
+- B 打开或关闭回顾
+- START 存档，SELECT 读档，存档在小说目录的 `save/slot1.vnds`
+- 结束后 A 回到列表
+- MENU 随时回到 BananaOS
+
+Ports 启动时系统会关掉下屏背光。启动脚本会把两块屏的背光重新打开。

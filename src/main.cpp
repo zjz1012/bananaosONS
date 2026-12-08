@@ -7,7 +7,7 @@
 
 #ifdef WITH_DEVICE
 namespace vnds {
-int runDevice(Novel& novel);
+int runDevice(const std::string& start);
 }
 #endif
 
@@ -66,14 +66,15 @@ int runText(vnds::Novel& novel)
 
 int main(int argc, char** argv)
 {
-	std::string root = argc > 1 ? argv[1] : "/data/roms/ons";
+	std::string root = argc > 1 ? argv[1] : "";
+#ifdef WITH_DEVICE
+	if (!std::getenv("VNDS_TEXT")) return vnds::runDevice(root);
+#endif
+	if (root.empty()) root = argc > 1 ? argv[1] : "sample";
 	vnds::Novel novel(root);
 	if (!novel.start()) {
 		std::fprintf(stderr, "bananaosONS: no script/main.scr in %s\n", root.c_str());
 		return 1;
 	}
-#ifdef WITH_DEVICE
-	if (!std::getenv("VNDS_TEXT")) return vnds::runDevice(novel);
-#endif
 	return runText(novel);
 }

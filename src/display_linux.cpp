@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
 #include <linux/input.h>
@@ -206,7 +207,7 @@ const Image* imageFor(const std::string& root, const std::string& rel)
 	return &cache.back().second;
 }
 
-bool openPanel(uint32_t typeId, Panel& panel)
+bool openPanel(const char* typeName, uint32_t typeId, Panel& panel)
 {
 	drmModeRes* res = drmModeGetResources(drmFd);
 	if (!res) return false;
@@ -214,7 +215,8 @@ bool openPanel(uint32_t typeId, Panel& panel)
 	for (int i = 0; i < res->count_connectors && !found; i++) {
 		drmModeConnector* c = drmModeGetConnector(drmFd, res->connectors[i]);
 		if (!c) continue;
-		bool mine = c->connection == DRM_MODE_CONNECTED && c->connector_type == DRM_MODE_CONNECTOR_DSI &&
+		const char* tn = drmModeGetConnectorTypeName(c->connector_type);
+		bool mine = c->connection == DRM_MODE_CONNECTED && tn && std::strcmp(tn, typeName) == 0 &&
 			c->connector_type_id == typeId && c->count_modes > 0;
 		if (mine) {
 			panel.conn = c->connector_id;
@@ -262,11 +264,24 @@ bool openPanel(uint32_t typeId, Panel& panel)
 	return true;
 }
 
+std::string exeDir()
+{
+	char buf[512];
+	ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+	if (n <= 0) return ".";
+	buf[n] = 0;
+	std::string path(buf);
+	auto slash = path.find_last_of('/');
+	return slash == std::string::npos ? "." : path.substr(0, slash);
+}
+
 bool openFont()
 {
+	auto beside = exeDir() + "/fonts/fusion-pixel-12px-proportional-zh_hans.ttf";
 	const char* env = std::getenv("VNDS_FONT");
 	const char* candidates[] = {
 		env,
+		beside.c_str(),
 		"/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf",
 		nullptr
 	};
@@ -324,6 +339,34 @@ int drawText(Panel& p, int x, int y, const std::string& text, uint32_t rgb, int 
 	return cx;
 }
 
+int glyphAdvance(uint32_t cp)
+{
+	if (!face || FT_Load_Char(face, cp, FT_LOAD_DEFAULT)) return 16;
+	return face->glyph->advance.x >> 6;
+}
+
+void drawWrapped(Panel& p, int x, int& y, const std::string& text, uint32_t rgb, int maxW, int lineH)
+{
+	std::string cur;
+	int width = 0;
+	auto flush = [&]() {
+		if (cur.empty()) return;
+		drawText(p, x, y, cur, rgb, 0);
+		y += lineH;
+		cur.clear();
+		width = 0;
+	};
+	for (size_t i = 0; i < text.size();) {
+		size_t at = i;
+		uint32_t cp = utf8(text, i);
+		int adv = glyphAdvance(cp);
+		if (maxW > 0 && width + adv > maxW) flush();
+		cur.append(text, at, i - at);
+		width += adv;
+	}
+	flush();
+}
+
 void paintScene(const Novel& novel)
 {
 	fill(top, 0x000000);
@@ -375,24 +418,20 @@ void paintBottom(const Novel& novel)
 			y += lineH;
 		}
 	} else {
-		if (!v.speaker.empty()) {
-			drawText(bottom, margin, y, v.speaker, 0xF0C14D, static_cast<int>(bottom.w) - margin * 2);
-			y += lineH;
-		}
-		for (auto& line : v.lines) {
-			drawText(bottom, margin, y, line, 0xF4F1EA, static_cast<int>(bottom.w) - margin * 2);
-			y += lineH;
-		}
+		int textW = static_cast<int>(bottom.w) - margin * 2;
+		if (!v.speaker.empty()) drawWrapped(bottom, margin, y, v.speaker, 0xF0C14D, textW, lineH);
+		for (auto& line : v.lines) drawWrapped(bottom, margin, y, line, 0xF4F1EA, textW, lineH);
 		y += lineH / 2;
 		for (int i = 0; i < static_cast<int>(v.choices.size()); i++) {
 			bool on = i == v.choiceIndex;
-			drawText(bottom, margin, y, (on ? "> " : "  ") + v.choices[i], on ? 0xF0C14D : 0xD5D8E6, static_cast<int>(bottom.w) - margin * 2);
+			drawWrapped(bottom, margin, y, (on ? "> " : "  ") + v.choices[i], on ? 0xF0C14D : 0xD5D8E6, static_cast<int>(bottom.w) - margin * 2, lineH);
+			y -= lineH;
 			boxes.push_back({margin, y - lineH + 8, static_cast<int>(bottom.w) - margin * 2, lineH, i});
 			y += lineH;
 		}
-		if (v.finished) drawText(bottom, margin, y, "结束", 0x9AA4C4, 0);
+		if (v.finished) drawWrapped(bottom, margin, y, "结束。按 A 返回列表。", 0x9AA4C4, textW, lineH);
 	}
-	drawText(bottom, margin, static_cast<int>(bottom.h) - 24, "A 继续    B 回顾    START 存档    SELECT 读档", 0x8E95B0, static_cast<int>(bottom.w) - margin * 2);
+	drawText(bottom, margin, static_cast<int>(bottom.h) - 24, "A 继续    B 回顾    START 存档    SELECT 读档    MENU 退出", 0x8E95B0, static_cast<int>(bottom.w) - margin * 2);
 }
 
 void stopPid(pid_t& pid)
@@ -482,35 +521,24 @@ void loadSlot(Novel& novel)
 	backlog = false;
 }
 
-void onTap(Novel& novel, int x, int y)
-{
-	if (backlog) { backlog = false; return; }
-	if (novel.view().finished) return;
-	if (novel.view().waitingChoice) {
-		for (auto& b : boxes)
-			if (x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h) { novel.choose(b.index); return; }
-		return;
-	}
-	novel.advance();
-}
+enum class Act { None, Advance, Back, Save, Load, Up, Down, Quit };
+Act act = Act::None;
+int tapX = 0, tapY = 0;
+bool tapped = false;
 
-void onKey(Novel& novel, int code, int value)
+void onKey(int code, int value)
 {
 	if (value != 1) return;
-	if (code == BTN_SOUTH || code == KEY_BACKSPACE || code == KEY_ESC) { backlog = !backlog; return; }
-	if (code == BTN_START || code == KEY_S) { saveSlot(novel); return; }
-	if (code == BTN_SELECT || code == KEY_TAB) { loadSlot(novel); return; }
-	if (novel.view().waitingChoice && (code == KEY_UP || code == BTN_DPAD_UP)) { novel.moveChoice(-1); return; }
-	if (novel.view().waitingChoice && (code == KEY_DOWN || code == BTN_DPAD_DOWN)) { novel.moveChoice(1); return; }
-	if (code == BTN_EAST || code == KEY_ENTER) {
-		if (backlog) { backlog = false; return; }
-		if (novel.view().finished) return;
-		if (novel.view().waitingChoice) novel.choose(novel.view().choiceIndex);
-		else novel.advance();
-	}
+	if (code == BTN_MODE || code == KEY_F1 || code == KEY_HOME) act = Act::Quit;
+	else if (code == BTN_SOUTH || code == KEY_BACKSPACE || code == KEY_ESC) act = Act::Back;
+	else if (code == BTN_START || code == KEY_S) act = Act::Save;
+	else if (code == BTN_SELECT || code == KEY_TAB) act = Act::Load;
+	else if (code == KEY_UP || code == BTN_DPAD_UP) act = Act::Up;
+	else if (code == KEY_DOWN || code == BTN_DPAD_DOWN) act = Act::Down;
+	else if (code == BTN_EAST || code == KEY_ENTER) act = Act::Advance;
 }
 
-void readTouch(Touch& t, Novel& novel)
+void readTouch(Touch& t)
 {
 	if (t.fd < 0) return;
 	input_event ev {};
@@ -521,60 +549,186 @@ void readTouch(Touch& t, Novel& novel)
 		else if (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID) t.down = ev.value >= 0;
 		else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
 			if (!t.down && t.wasDown) {
-				int sx = (t.x - t.minX) * static_cast<int>(bottom.w) / (t.maxX - t.minX);
-				int sy = (t.y - t.minY) * static_cast<int>(bottom.h) / (t.maxY - t.minY);
-				onTap(novel, sx, sy);
+				tapX = (t.x - t.minX) * static_cast<int>(bottom.w) / (t.maxX - t.minX);
+				tapY = (t.y - t.minY) * static_cast<int>(bottom.h) / (t.maxY - t.minY);
+				tapped = true;
 			}
 			t.wasDown = t.down;
 		}
 	}
 }
 
+struct Item { std::string name, root; };
+
+bool isNovel(const std::string& root)
+{
+	std::ifstream in(root + "/script/main.scr");
+	return static_cast<bool>(in);
+}
+
+std::string baseName(const std::string& path)
+{
+	auto slash = path.find_last_of('/');
+	auto name = slash == std::string::npos ? path : path.substr(slash + 1);
+	return name.empty() ? path : name;
+}
+
+void addUnique(std::vector<Item>& items, const std::string& root, const std::string& name)
+{
+	if (!isNovel(root)) return;
+	for (auto& it : items) if (it.root == root) return;
+	items.push_back({name, root});
+}
+
+std::vector<Item> collect(const std::string& start)
+{
+	std::vector<Item> items;
+	if (!start.empty()) addUnique(items, start, baseName(start));
+	addUnique(items, "/data/roms/ons", "ons");
+	if (DIR* d = opendir("/data/roms/ons")) {
+		while (dirent* e = readdir(d)) {
+			if (e->d_name[0] == '.') continue;
+			addUnique(items, std::string("/data/roms/ons/") + e->d_name, e->d_name);
+		}
+		closedir(d);
+	}
+	addUnique(items, exeDir() + "/sample", "试玩");
+	return items;
+}
+
+void paintShelf(const std::vector<Item>& items, int index)
+{
+	fill(top, 0x1a140c);
+	int margin = top.w >= 900 ? 48 : 28;
+	int lineH = top.h >= 700 ? 56 : 42;
+	drawText(top, margin, lineH + 8, "bananaosONS", 0xF0C14D, static_cast<int>(top.w) - margin * 2);
+	if (!items.empty()) drawText(top, margin, lineH * 3, items[index].name, 0xF4F1EA, static_cast<int>(top.w) - margin * 2);
+	fill(bottom, 0x141824);
+	boxes.clear();
+	int marginB = bottom.w >= 900 ? 48 : 28;
+	int lineB = bottom.h >= 700 ? 52 : 40;
+	int y = lineB + 8;
+	if (items.empty())
+		drawText(bottom, marginB, y, "没有小说。请放到 /data/roms/ons/作品名/", 0xF4F1EA, static_cast<int>(bottom.w) - marginB * 2);
+	for (int i = 0; i < static_cast<int>(items.size()); i++) {
+		bool on = i == index;
+		drawText(bottom, marginB, y, (on ? "> " : "  ") + items[i].name, on ? 0xF0C14D : 0xD5D8E6, static_cast<int>(bottom.w) - marginB * 2);
+		boxes.push_back({marginB, y - lineB + 8, static_cast<int>(bottom.w) - marginB * 2, lineB, i});
+		y += lineB;
+	}
+	drawText(bottom, marginB, static_cast<int>(bottom.h) - 24, "A 开始    上下 选择    B 或 MENU 退出", 0x8E95B0, static_cast<int>(bottom.w) - marginB * 2);
+}
+
+void pollInput(Touch& touch, const std::vector<int>& keys)
+{
+	pollfd pfds[40];
+	int n = 0;
+	if (touch.fd >= 0) pfds[n++] = {touch.fd, POLLIN, 0};
+	for (int fd : keys) pfds[n++] = {fd, POLLIN, 0};
+	poll(pfds, static_cast<nfds_t>(n), 200);
+	readTouch(touch);
+	for (int fd : keys) {
+		input_event ev {};
+		while (read(fd, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev))
+			if (ev.type == EV_KEY) onKey(ev.code, ev.value);
+	}
+}
+
 } // namespace
 
-int runDevice(Novel& novel)
+int runDevice(const std::string& start)
 {
 	drmFd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
 	if (drmFd < 0) {
 		std::perror("bananaosONS: /dev/dri/card0");
 		return 1;
 	}
-	if (!openPanel(2, top) || !openPanel(1, bottom)) {
-		std::fprintf(stderr, "bananaosONS: the two DSI panels were not both available\n");
-		return 1;
+	if (!openPanel("DSI", 2, top) || !openPanel("DSI", 1, bottom)) {
+		if (!openPanel("Virtual", 2, top) || !openPanel("Virtual", 1, bottom)) {
+			std::fprintf(stderr, "bananaosONS: two panels were not available\n");
+			return 1;
+		}
 	}
 	openFont();
 	Touch touch;
 	openTouch(touch);
 	auto keys = openKeys();
+	auto items = collect(start);
+	int index = 0;
+	bool direct = !start.empty() && isNovel(start);
+	Novel* novel = nullptr;
+	bool playing = false;
 	std::string lastMusic, lastSound;
-	while (!novel.view().finished || backlog || statusFrames > 0) {
-		if (statusFrames > 0 && --statusFrames == 0) status.clear();
-		if (novel.view().waitingDelay) {
-			poll(nullptr, 0, novel.view().delayFrames * 1000 / 60);
-			novel.finishDelay();
-		}
-		auto music = novel.view().music.empty() ? std::string() : novel.root() + "/" + novel.view().music;
-		if (music != lastMusic) { lastMusic = music; playFile(musicPid, music); }
-		auto sound = novel.view().sound.empty() ? std::string() : novel.root() + "/" + novel.view().sound;
-		if (sound != lastSound) { lastSound = sound; playFile(soundPid, sound); }
-		paintScene(novel);
-		paintBottom(novel);
-		pollfd pfds[40];
-		int n = 0;
-		if (touch.fd >= 0) pfds[n++] = {touch.fd, POLLIN, 0};
-		for (int fd : keys) pfds[n++] = {fd, POLLIN, 0};
-		poll(pfds, static_cast<nfds_t>(n), 1000);
-		readTouch(touch, novel);
-		for (int fd : keys) {
-			input_event ev {};
-			while (read(fd, &ev, sizeof ev) == sizeof ev)
-				if (ev.type == EV_KEY) onKey(novel, ev.code, ev.value);
-		}
-		if (novel.view().finished && !backlog && statusFrames == 0) break;
+	auto leave = [&]() {
+		stopPid(musicPid);
+		stopPid(soundPid);
+		lastMusic.clear();
+		lastSound.clear();
+		delete novel;
+		novel = nullptr;
+		playing = false;
+		backlog = false;
+	};
+	if (direct) {
+		novel = new Novel(start);
+		playing = novel->start();
+		if (!playing) leave();
 	}
-	stopPid(musicPid);
-	stopPid(soundPid);
+	while (true) {
+		act = Act::None;
+		tapped = false;
+		if (!playing) {
+			if (index >= static_cast<int>(items.size())) index = 0;
+			paintShelf(items, index);
+			pollInput(touch, keys);
+			if (act == Act::Quit || act == Act::Back) break;
+			if (act == Act::Up && index > 0) index--;
+			if (act == Act::Down && index + 1 < static_cast<int>(items.size())) index++;
+			if (tapped) {
+				for (auto& b : boxes)
+					if (tapX >= b.x && tapY >= b.y && tapX < b.x + b.w && tapY < b.y + b.h) index = b.index;
+				act = Act::Advance;
+			}
+			if (act == Act::Advance && !items.empty()) {
+				novel = new Novel(items[index].root);
+				playing = novel->start();
+				if (!playing) leave();
+			}
+			continue;
+		}
+		if (statusFrames > 0 && --statusFrames == 0) status.clear();
+		if (novel->view().waitingDelay) {
+			poll(nullptr, 0, novel->view().delayFrames * 1000 / 60);
+			novel->finishDelay();
+		}
+		auto music = novel->view().music.empty() ? std::string() : novel->root() + "/" + novel->view().music;
+		if (music != lastMusic) { lastMusic = music; playFile(musicPid, music); }
+		auto sound = novel->view().sound.empty() ? std::string() : novel->root() + "/" + novel->view().sound;
+		if (sound != lastSound) { lastSound = sound; playFile(soundPid, sound); }
+		paintScene(*novel);
+		paintBottom(*novel);
+		pollInput(touch, keys);
+		if (act == Act::Quit) break;
+		if (backlog && (act == Act::Advance || act == Act::Back || tapped)) { backlog = false; continue; }
+		if (act == Act::Back) { backlog = !backlog; continue; }
+		if (novel->view().finished && (act == Act::Advance || tapped)) {
+			bool one = direct;
+			leave();
+			if (one) break;
+			continue;
+		}
+		if (novel->view().waitingChoice) {
+			if (act == Act::Up) novel->moveChoice(-1);
+			else if (act == Act::Down) novel->moveChoice(1);
+			else if (tapped) {
+				for (auto& b : boxes)
+					if (tapX >= b.x && tapY >= b.y && tapX < b.x + b.w && tapY < b.y + b.h) novel->choose(b.index);
+			} else if (act == Act::Advance) novel->choose(novel->view().choiceIndex);
+		} else if (act == Act::Advance || tapped) novel->advance();
+		if (act == Act::Save) saveSlot(*novel);
+		if (act == Act::Load) loadSlot(*novel);
+	}
+	leave();
 	return 0;
 }
 

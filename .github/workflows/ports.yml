@@ -1,0 +1,75 @@
+name: ports
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script tests
+        run: make test
+      - name: Host launch
+        run: |
+          make host
+          printf '\nq\n' | ./vnds-host sample | tee /tmp/bananaosons.txt
+          grep -q '上屏是画面，下屏是对话。' /tmp/bananaosons.txt
+      - name: Cross-compile for the handheld
+        run: |
+          set -eu
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          mkdir -p debs sys tc
+          cd debs
+          apt-get download \
+            libdrm2:arm64 libdrm-dev:arm64 \
+            libfreetype6:arm64 libfreetype-dev:arm64 \
+            libpng16-16:arm64 libpng-dev:arm64 \
+            zlib1g:arm64 zlib1g-dev:arm64 \
+            libbrotli1:arm64 libbrotli-dev:arm64
+          for deb in *.deb; do dpkg-deb -x "$deb" ../sys; done
+          cd ..
+          curl -fL -o tc.tar.xz https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--glibc--stable-2025.08-1.tar.xz
+          tar -xf tc.tar.xz -C tc --strip-components=1
+          CXX=$(echo "$PWD"/tc/bin/aarch64-buildroot-linux-gnu-g++)
+          FT=$(find sys -type d -name freetype2 | head -1)
+          DRM=$(find sys -name xf86drm.h | head -1)
+          LIB=$(find sys -name 'libdrm.so' -o -name 'libdrm.so.*' | head -1)
+          LIB=$(dirname "$LIB")
+          "$CXX" -std=c++17 -O2 -Wall -DWITH_DEVICE -DHAVE_PNG -Isrc \
+            -I"$(dirname "$DRM")" -I"$FT" -I"$(dirname "$FT")" \
+            -o bananaosONS src/vnds.cpp src/main.cpp src/display_linux.cpp \
+            -L"$LIB" -Wl,-rpath-link,"$LIB" \
+            -ldrm -lfreetype -lpng -lz -lbrotlidec -lbrotlicommon -lm \
+            -static-libstdc++ -static-libgcc
+          file bananaosONS
+      - name: Pack the Ports folder
+        run: |
+          set -eu
+          mkdir -p stage/bananaosONS/fonts stage/bananaosONS/sample
+          cp bananaosONS launch.sh stage/bananaosONS/
+          chmod +x stage/bananaosONS/bananaosONS stage/bananaosONS/launch.sh
+          cp -a sample/. stage/bananaosONS/sample/
+          cp port/bananaosONS.sh stage/
+          chmod +x stage/bananaosONS.sh
+          curl -fL -o stage/bananaosONS/fonts/fusion-pixel-12px-proportional-zh_hans.ttf \
+            https://raw.githubusercontent.com/zjz1012/BananaLinux/main/ui/assets/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf
+          (cd stage && zip -r ../bananaosONS-ports.zip .)
+      - name: Publish the test package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if gh release view ports >/dev/null 2>&1; then
+            gh release upload ports bananaosONS-ports.zip --clobber
+          else
+            gh release create ports bananaosONS-ports.zip \
+              --title "bananaosONS Ports 测试包" \
+              --notes "解压到 TF 卡的 roms/ports/，在 Ports 里打开 bananaosONS。小说放在 /data/roms/ons/作品名/。这是测试包，不进系统。"
+          fi

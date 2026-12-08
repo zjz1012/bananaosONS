@@ -1,0 +1,18 @@
+name: test
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Script tests
+        run: make test
+      - name: Launch the sample novel
+        run: |
+          make host
+          printf '\nq\n' | ./vnds-host sample | tee /tmp/bananaosons.txt
+          grep -q '上屏是画面，下屏是对话。' /tmp/bananaosons.txt
